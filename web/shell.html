@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101627">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>BTA — Bike Theft Auto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#101627; }
+  body { font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:#fff5db;
+         touch-action:none; overscroll-behavior:none; position:fixed; inset:0; }
+  #wrap { position:absolute; inset:0; }
+  #canvas { display:block; width:100%; height:100%; outline:none; }
+
+  /* ---------- loading / start overlay ---------- */
+  #loading { position:absolute; inset:0; z-index:40; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:18px; text-align:center; padding:24px;
+    background:linear-gradient(180deg,#182238 0%,#101627 60%,#0a0d18 100%); }
+  #loading .logo { font-weight:900; font-style:italic; letter-spacing:.04em; line-height:.95; }
+  #loading .logo .bta { font-size:min(18vw,84px); color:#fff5db; text-shadow:5px 5px 0 #295366; }
+  #loading .logo .bmx { font-size:min(11vw,52px); color:#ffdc32; text-shadow:4px 4px 0 #954626; }
+  #loading .sub { font-size:14px; letter-spacing:.28em; color:#a2b0c6; }
+  #barOuter { width:min(78vw,420px); height:14px; border:2px solid #a2b0c6; background:#0a0d18; }
+  #barFill { height:100%; width:0%; background:#ffdc32; transition:width .35s ease; }
+  #loadMsg { font-size:15px; color:#fff5db; min-height:20px; }
+  #loadHint { font-size:12.5px; color:#8fa0bd; max-width:520px; line-height:1.5; }
+  #playBtn { display:none; margin-top:6px; font-size:24px; font-weight:800; font-style:italic;
+    letter-spacing:.06em; color:#101424; background:#ffdc32; border:0; border-bottom:6px solid #b39b12;
+    padding:16px 54px; cursor:pointer; }
+  #playBtn:active { transform:translateY(3px); border-bottom-width:3px; }
+  #quitScreen { display:none; }
+  #againBtn { font-size:20px; font-weight:800; font-style:italic; color:#101424; background:#ffdc32;
+    border:0; border-bottom:6px solid #b39b12; padding:14px 40px; cursor:pointer; }
+
+  /* ---------- rotate hint (touch portrait only) ---------- */
+  #rotateHint { position:absolute; inset:0; z-index:30; display:none; flex-direction:column;
+    align-items:center; justify-content:center; gap:14px; background:rgba(10,13,24,.88);
+    font-size:20px; font-weight:700; text-align:center; padding:24px; }
+  #rotateHint .phone { font-size:56px; animation:tilt 1.6s ease-in-out infinite; }
+  @keyframes tilt { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(90deg)} }
+  @media (pointer:coarse) and (orientation:portrait) { #rotateHint { display:flex; } }
+
+  /* ---------- touch controls ---------- */
+  #touchUI { position:absolute; inset:0; z-index:20; display:none; pointer-events:none;
+    padding:calc(env(safe-area-inset-top,0px) + 6px) calc(env(safe-area-inset-right,0px) + 8px)
+            calc(env(safe-area-inset-bottom,0px) + 8px) calc(env(safe-area-inset-left,0px) + 8px); }
+  #touchUI.on { display:block; }
+  .tbtn { pointer-events:auto; position:absolute; display:flex; align-items:center; justify-content:center;
+    border-radius:999px; border:2px solid rgba(255,245,219,.65); background:rgba(16,22,39,.52);
+    color:#fff5db; font-weight:800; font-style:italic; font-size:15px; line-height:1; text-align:center;
+    width:56px; height:56px; user-select:none; -webkit-user-select:none; touch-action:none; }
+  .tbtn.small { width:44px; height:44px; font-size:12px; background:rgba(16,22,39,.42); }
+  .tbtn.big { width:74px; height:74px; font-size:17px; background:rgba(255,220,50,.30); border-color:#ffdc32; }
+  .tbtn:active, .tbtn.down { background:rgba(255,220,50,.75); color:#101424; }
+  .clusterLabel { position:absolute; color:rgba(255,245,219,.55); font-size:10px; font-weight:700;
+    letter-spacing:.14em; pointer-events:none; }
+  /* positions are set inline in HTML */
+  #sysBtns { position:absolute; top:6px; right:8px; display:flex; gap:8px; }
+  #sysBtns .tbtn { position:static; width:42px; height:42px; font-size:17px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="canvas" tabindex="-1"></canvas>
+
+  <div id="rotateHint"><div class="phone">📱</div><div>Rotate your phone<br>to play BTA</div></div>
+
+  <div id="loading">
+    <div class="logo"><div class="bta">BTA</div><div class="bmx">BMX</div></div>
+    <div class="sub">BIKE THEFT AUTO · HUDSON RUN 1999</div>
+    <div id="barOuter"><div id="barFill"></div></div>
+    <div id="loadMsg">Starting…</div>
+    <div id="loadHint">Building downtown Manhattan &amp; Jersey City.
+      On a phone this first load can take a minute — after that it is instant (and works offline).</div>
+    <button id="playBtn" type="button">▶ PLAY</button>
+    <div id="quitScreen">
+      <div class="sub" style="margin-bottom:14px">THANKS FOR PLAYING</div>
+      <button id="againBtn" type="button">↻ RIDE AGAIN</button>
+    </div>
+  </div>
+
+  <!-- Touch controls. data-k is the logical key index shared with BTA.cpp
+       (enum Key: W=0 S=1 A=2 D=3 UP=4 DOWN=5 LEFT=6 RIGHT=7 SPACE=8 Q=9 E=10
+        F=11 B=12 X=13 Z=14 SHIFT=15 R=16 C=17 ENTER=18 ESC=19 P=20 ...). -->
+  <div id="touchUI">
+    <div id="sysBtns">
+      <button class="tbtn" id="fsBtn" type="button" title="Fullscreen">⛶</button>
+      <button class="tbtn" id="hideBtn" type="button" title="Hide controls">👁</button>
+    </div>
+
+    <!-- steering / pedalling, bottom left -->
+    <button class="tbtn big" data-k="6"  style="left:12px;  bottom:26px">◀</button>
+    <button class="tbtn big" data-k="7"  style="left:82px;  bottom:26px">▶</button>
+    <button class="tbtn" data-k="2"  style="left:12px;  bottom:112px">A</button>
+    <button class="tbtn" data-k="3"  style="left:82px;  bottom:112px">D</button>
+
+    <!-- throttle, bottom right -->
+    <button class="tbtn big" data-k="1" style="right:96px; bottom:26px">▼</button>
+    <button class="tbtn big" data-k="0" style="right:12px;  bottom:26px">▲</button>
+    <button class="tbtn big" data-k="8" style="right:20px;  bottom:116px">JUMP</button>
+
+    <!-- tricks, top right -->
+    <button class="tbtn small" data-k="9"  style="right:206px; top:56px">Q ⟲</button>
+    <button class="tbtn small" data-k="10" style="right:156px; top:56px">E ⟳</button>
+    <button class="tbtn small" data-k="11" style="right:106px; top:56px">F</button>
+    <button class="tbtn small" data-k="12" style="right:56px;  top:56px">B</button>
+    <button class="tbtn small" data-k="13" style="right:6px;   top:56px">X</button>
+    <button class="tbtn small" data-k="14" style="right:106px; top:106px">Z ⏪</button>
+    <button class="tbtn small" data-k="36" style="right:56px;  top:106px">T BAIL</button>
+    <button class="tbtn small" data-k="15" style="right:6px;   top:106px">BOOST</button>
+
+    <!-- camera, grab, combat, right middle -->
+    <button class="tbtn small" data-k="30" style="right:12px; top:206px; width:58px">G GRAB</button>
+    <button class="tbtn small" data-k="17" style="right:78px; top:206px">CAM</button>
+    <button class="tbtn small" data-k="31" style="right:12px; top:256px">V REAR</button>
+    <button class="tbtn small" data-k="33" style="right:62px; top:256px">J 👊</button>
+    <button class="tbtn small" data-k="34" style="right:12px; top:306px">K</button>
+    <button class="tbtn small" data-k="35" style="right:62px; top:306px">L</button>
+
+    <!-- modes + travel, top left -->
+    <button class="tbtn small" data-k="26" style="left:8px;   top:8px">1 FOOT</button>
+    <button class="tbtn small" data-k="27" style="left:62px;  top:8px">2 BMX</button>
+    <button class="tbtn small" data-k="28" style="left:116px; top:8px">3 SKATE</button>
+    <button class="tbtn small" data-k="37" style="left:170px; top:8px">4 MOTO</button>
+    <button class="tbtn small" data-k="38" style="left:8px;   top:60px">I MAP</button>
+    <button class="tbtn small" data-k="42" style="left:62px;  top:60px">Y SKY</button>
+    <button class="tbtn small" data-k="40" style="left:116px; top:60px">5 9MM</button>
+
+    <!-- start / pause / respawn, top center-left -->
+    <button class="tbtn" data-k="18" style="left:172px; top:60px; width:66px; background:rgba(255,220,50,.35); border-color:#ffdc32">▶ GO</button>
+    <button class="tbtn small" data-k="20" style="left:246px; top:60px">❚❚</button>
+    <button class="tbtn small" data-k="16" style="left:296px; top:60px">R</button>
+    <button class="tbtn small" data-k="32" style="left:346px; top:60px">O ORB</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ================= state shared with BTA.cpp =================
+window.__btaHeldLo = 0; window.__btaHeldHi = 0;
+window.__btaTapLo = 0;  window.__btaTapHi = 0;
+window.__btaPadLo = 0;  window.__btaPadHi = 0;
+window.__btaMx = -1;    window.__btaMy = -1;
+window.__btaFocusLost = false;
+window.__btaQuit = false;
+
+function btaBit(i, hi) { return (hi ? (1 << (i - 32)) : (1 << i)) >>> 0; }
+function btaSetKey(i, down) {
+  if (i < 32) {
+    var was = window.__btaHeldLo & btaBit(i, false);
+    if (down) { window.__btaHeldLo = (window.__btaHeldLo | btaBit(i, false)) >>> 0;
+                if (!was) window.__btaTapLo = (window.__btaTapLo | btaBit(i, false)) >>> 0; }
+    else window.__btaHeldLo = (window.__btaHeldLo & ~btaBit(i, false)) >>> 0;
+  } else {
+    var wasH = window.__btaHeldHi & btaBit(i, true);
+    if (down) { window.__btaHeldHi = (window.__btaHeldHi | btaBit(i, true)) >>> 0;
+                if (!wasH) window.__btaTapHi = (window.__btaTapHi | btaBit(i, true)) >>> 0; }
+    else window.__btaHeldHi = (window.__btaHeldHi & ~btaBit(i, true)) >>> 0;
+  }
+}
+
+// ================= canvas sizing (before the engine starts) =================
+var canvasEl = document.getElementById('canvas');
+var isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+function btaComputeSize() {
+  var w = window.innerWidth, h = window.innerHeight;
+  var low = (isTouch && (Math.min(w, h) <= 520 || w <= 1024)) ||
+            Math.min(window.screen.width, window.screen.height) <= 480;
+  window.__btaLowPower = !!low;
+  var dpr = window.devicePixelRatio || 1;
+  var scale = low ? 1 : Math.min(dpr, 1.5);
+  var bw = Math.max(320, Math.floor(w * scale)), bh = Math.max(200, Math.floor(h * scale));
+  var cap = low ? 1600 : 1920, longest = Math.max(bw, bh);
+  if (longest > cap) { var f = cap / longest; bw = Math.floor(bw * f); bh = Math.floor(bh * f); }
+  return [bw, bh];
+}
+(function btaApplySize() {
+  var s = btaComputeSize();
+  canvasEl.width = s[0]; canvasEl.height = s[1];
+  window.__btaBufW = s[0]; window.__btaBufH = s[1];
+})();
+var resizeTimer = null;
+window.addEventListener('resize', function () {
+  // Changing canvas.width resets the WebGL context, so a real size change
+  // (rotation / fullscreen) restarts cleanly with the new aspect.
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(function () {
+    var s = btaComputeSize();
+    if (Math.abs(s[0] - window.__btaBufW) > 8 || Math.abs(s[1] - window.__btaBufH) > 8) {
+      if (!document.hidden && performance.now() > 4000) location.reload();
+      else { canvasEl.width = s[0]; canvasEl.height = s[1];
+             window.__btaBufW = s[0]; window.__btaBufH = s[1]; }
+    }
+  }, 600);
+});
+
+// ================= keyboard =================
+// Indices mirror enum Key in BTA.cpp.
+var KEYMAP = {
+  KeyW:0, KeyS:1, KeyA:2, KeyD:3, ArrowUp:4, ArrowDown:5, ArrowLeft:6, ArrowRight:7,
+  Space:8, KeyQ:9, KeyE:10, KeyF:11, KeyB:12, KeyX:13, KeyZ:14,
+  ShiftLeft:15, ShiftRight:15, KeyR:16, KeyC:17, Enter:18, NumpadEnter:18, Escape:19,
+  KeyP:20, KeyM:21, KeyN:22, F11:23, KeyH:24,
+  Digit1:26, Digit2:27, Digit3:28, Tab:29, KeyG:30, KeyV:31, KeyO:32,
+  KeyJ:33, KeyK:34, KeyL:35, KeyT:36, Digit4:37, KeyI:38, KeyU:39, Digit5:40,
+  F8:41, KeyY:42
+};
+function btaKeyIndex(e) {
+  if (e.code === 'F10') return -2;
+  return (e.code in KEYMAP) ? KEYMAP[e.code] : -1;
+}
+var GAME_CODES = ['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'];
+window.addEventListener('keydown', function (e) {
+  var i = btaKeyIndex(e);
+  if (i === -2) { window.__btaQuit = true; return; }
+  if (i < 0) return;
+  if (GAME_CODES.indexOf(e.code) >= 0 || e.code === 'F11') e.preventDefault();
+  if (e.code === 'F11' && !e.repeat) window.__btaFullscreen();
+  if (!e.repeat) btaSetKey(i, true);
+});
+window.addEventListener('keyup', function (e) {
+  var i = btaKeyIndex(e);
+  if (i >= 0) btaSetKey(i, false);
+});
+window.addEventListener('blur', function () {
+  window.__btaHeldLo = 0; window.__btaHeldHi = 0; window.__btaFocusLost = true;
+});
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) { window.__btaFocusLost = true;
+    window.__btaHeldLo = 0; window.__btaHeldHi = 0; }
+});
+
+// ================= mouse / canvas taps =================
+function btaPointerPos(e) {
+  var r = canvasEl.getBoundingClientRect();
+  window.__btaMx = Math.round((e.clientX - r.left) * canvasEl.width / Math.max(1, r.width));
+  window.__btaMy = Math.round((e.clientY - r.top) * canvasEl.height / Math.max(1, r.height));
+}
+canvasEl.addEventListener('pointermove', btaPointerPos);
+canvasEl.addEventListener('pointerdown', function (e) {
+  btaPointerPos(e);
+  btaSetKey(25, true); btaSetKey(25, false);  // CLICK tap
+  if (e.pointerType === 'mouse') canvasEl.focus();
+});
+
+// ================= touch buttons =================
+if (isTouch) {
+  var touchUI = document.getElementById('touchUI');
+  document.querySelectorAll('#touchUI .tbtn[data-k]').forEach(function (btn) {
+    var idx = parseInt(btn.getAttribute('data-k'), 10);
+    btn.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+      btn.classList.add('down');
+      btaSetKey(idx, true);
+      btn.blur();
+    });
+    function up(e) {
+      btn.classList.remove('down');
+      btaSetKey(idx, false);
+    }
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('lostpointercapture', up);
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  });
+  document.getElementById('fsBtn').addEventListener('pointerdown', function (e) {
+    e.preventDefault(); e.stopPropagation(); window.__btaFullscreen();
+  });
+  document.getElementById('hideBtn').addEventListener('pointerdown', function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var el = document.getElementById('touchUI');
+    el.style.display = el.style.display === 'none' ? '' : 'none';
+    if (el.style.display !== 'none') el.classList.add('on');
+  });
+}
+
+// ================= gamepad =================
+var padPrev = [];
+function btaPadSet(i, down) {
+  if (down) { if (i < 32) window.__btaPadLo = (window.__btaPadLo | btaBit(i,false))>>>0;
+              else window.__btaPadHi = (window.__btaPadHi | btaBit(i,true))>>>0; }
+  else { if (i < 32) window.__btaPadLo = (window.__btaPadLo & ~btaBit(i,false))>>>0;
+         else window.__btaPadHi = (window.__btaPadHi & ~btaBit(i,true))>>>0; }
+}
+function btaPollPad() {
+  var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  var gp = null;
+  for (var p = 0; p < pads.length; p++) if (pads[p] && pads[p].connected) { gp = pads[p]; break; }
+  if (!gp) { if (window.__btaPadLo || window.__btaPadHi) { window.__btaPadLo = 0; window.__btaPadHi = 0; } return; }
+  function hold(i, on) { btaPadSet(i, on); }
+  function tapBtn(b, keyIdx) {
+    var on = gp.buttons[b] && gp.buttons[b].pressed;
+    if (on && !padPrev[b]) {
+      btaSetKey(keyIdx, true);
+      setTimeout(function () { btaSetKey(keyIdx, false); }, 90);
+    }
+    padPrev[b] = on;
+  }
+  function btn(b) { return !!(gp.buttons[b] && gp.buttons[b].pressed); }
+  var ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+  hold(2, ax < -0.35); hold(3, ax > 0.35);           // left stick steers (A/D)
+  hold(6, btn(14)); hold(7, btn(15));                // dpad left/right
+  hold(0, btn(7) || btn(12) || ay < -0.55);          // RT / dpad-up / stick up = gas (W)
+  hold(1, btn(6) || btn(13) || ay > 0.55);           // LT / dpad-down / stick down = brake (S)
+  tapBtn(0, 8);   // A/Cross = jump / trick button
+  tapBtn(1, 13);  // B/Circle = barspin/kickflip X
+  tapBtn(2, 14);  // X/Square = replay Z
+  tapBtn(3, 36);  // Y/Triangle = bail T
+  tapBtn(4, 30);  // LB = grab G
+  tapBtn(5, 17);  // RB = camera C
+  tapBtn(9, 20);  // Start = pause P
+  tapBtn(8, 16);  // Back = respawn R
+}
+window.__btaPadTimer = setInterval(btaPollPad, 33);
+
+// ================= audio (reuses the game's own synthesizer) =================
+var audioCtx = null, audioBufPtr = 0;
+window.__btaStartAudio = function () {
+  if (audioCtx) { if (audioCtx.state === 'suspended') audioCtx.resume(); return; }
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !Module._bta_audio_fill || !Module._malloc) return;
+  try {
+    audioCtx = new AC();
+    var frames = 1024;
+    audioBufPtr = Module._malloc(frames * 2 * 2);
+    var src = audioCtx.createScriptProcessor(frames, 0, 2);
+    src.onaudioprocess = function (e) {
+      try {
+        if (!Module._bta_audio_fill || !Module.HEAP16) return;
+        Module._bta_audio_fill(audioBufPtr, frames);
+        var heap = Module.HEAP16;
+        var pcm = new Int16Array(heap.buffer, heap.byteOffset + audioBufPtr, frames * 2);
+        for (var ch = 0; ch < e.outputBuffer.numberOfChannels; ch++) {
+          var out = e.outputBuffer.getChannelData(ch);
+          for (var i = 0; i < frames; i++) out[i] = pcm[i * 2 + ch] / 32768;
+        }
+      } catch (err) { /* stay silent rather than spam the console */ }
+    };
+    var g = audioCtx.createGain(); g.gain.value = 0.9;
+    src.connect(g); g.connect(audioCtx.destination);
+    audioCtx.resume();
+  } catch (err) { audioCtx = null; }
+};
+
+// ================= fullscreen =================
+window.__btaFullscreen = function () {
+  try {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(function(){});
+  } catch (err) {}
+};
+
+// ================= loading / lifecycle hooks from the engine =================
+var LOAD_MSGS = [
+  [4,  'Surveying downtown streets…'],
+  [20, 'Building ramps, rails and the skate park…'],
+  [26, 'Flooding the puddles and fountain…'],
+  [32, 'Raising the Hudson bridge…'],
+  [38, 'Decoding the Manhattan survey…'],
+  [48, 'Raising 9,800 buildings…'],
+  [70, 'Planting trees and street props…'],
+  [80, 'Opening plazas, docks and piers…'],
+  [88, 'Uploading the city to the GPU…'],
+  [94, 'Mixing the soundtrack…'],
+  [99, 'Almost there…']
+];
+window.__btaProgress = function (pct) {
+  var fill = document.getElementById('barFill'), msg = document.getElementById('loadMsg');
+  if (fill) fill.style.width = pct + '%';
+  if (msg) for (var i = LOAD_MSGS.length - 1; i >= 0; i--)
+    if (pct >= LOAD_MSGS[i][0]) { msg.textContent = LOAD_MSGS[i][1]; break; }
+};
+window.__btaReady = function () {
+  var msg = document.getElementById('loadMsg');
+  var hint = document.getElementById('loadHint');
+  var play = document.getElementById('playBtn');
+  if (msg) msg.textContent = 'Ready — tap PLAY, then pick a bike and ride out!';
+  if (hint) hint.style.display = 'none';
+  if (play) play.style.display = 'block';
+};
+window.__btaQuitScreen = function () {
+  var q = document.getElementById('quitScreen');
+  var p = document.getElementById('playBtn');
+  if (q) q.style.display = 'block';
+  if (p) p.style.display = 'none';
+};
+document.getElementById('playBtn').addEventListener('click', function () {
+  window.__btaStartAudio();
+  document.getElementById('loading').style.display = 'none';
+  if (isTouch) document.getElementById('touchUI').classList.add('on');
+  canvasEl.focus();
+});
+document.getElementById('againBtn').addEventListener('click', function () { location.reload(); });
+
+// ================= module definition =================
+var Module = {
+  canvas: canvasEl,
+  print: function (t) { console.log('[BTA]', t); },
+  printErr: function (t) { console.error('[BTA]', t); },
+  onAbort: function (what) {
+    var m = document.getElementById('loadMsg');
+    if (m) m.textContent = 'Could not start WebGL2: ' + what;
+  }
+};
+canvasEl.addEventListener('webglcontextlost', function (e) {
+  e.preventDefault();
+  var m = document.getElementById('loadMsg');
+  var l = document.getElementById('loading');
+  if (l) l.style.display = 'flex';
+  if (m) m.textContent = 'Graphics context lost — tap Ride Again to reload.';
+  document.getElementById('quitScreen').style.display = 'block';
+}, false);
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
+}
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
