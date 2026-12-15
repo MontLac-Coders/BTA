@@ -82,7 +82,8 @@ and stoppies are all simulated live across both boroughs.
 Requires [Emscripten](https://emscripten.org):
 
 ```sh
-make web        # produces web/dist/ (index.html, BTA.js, BTA.wasm, ...)
+make web        # produces web/dist/ (index.html, index.js, index.wasm, ...)
+./web/deploy-branch.sh   # rebuild + publish to GitHub Pages (gh-pages branch)
 ```
 
 ## Notes
